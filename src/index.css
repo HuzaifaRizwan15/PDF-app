@@ -1,0 +1,105 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  padding: 40px 16px;
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: linear-gradient(135deg, #4f46e5, #9333ea, #db2777);
+  color: #1e1b4b;
+}
+
+.container {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 40px 28px;
+  background: white;
+  border-radius: 24px;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.25);
+  text-align: center;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 2.2rem;
+  color: #4f46e5;
+}
+
+.subtitle {
+  margin: 0 0 28px;
+  color: #6b7280;
+}
+
+.upload {
+  display: block;
+  padding: 40px 20px;
+  border: 2px dashed #a78bfa;
+  border-radius: 16px;
+  background: #f5f3ff;
+  color: #6d28d9;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.upload:hover {
+  background: #ede9fe;
+}
+
+.upload input {
+  display: none;
+}
+
+.gallery {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px;
+  margin: 28px 0;
+}
+
+.card {
+  padding: 10px;
+  background: white;
+  border-radius: 14px;
+  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.15);
+  transition: transform 0.2s;
+}
+
+.card:hover {
+  transform: translateY(-5px);
+}
+
+.card img {
+  display: block;
+  width: 150px;
+  height: 150px;
+  object-fit: cover;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+button {
+  margin: 2px;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 8px;
+  background: #ede9fe;
+  color: #5b21b6;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.download {
+  padding: 14px 36px;
+  font-size: 1.05rem;
+  color: white;
+  background: linear-gradient(90deg, #4f46e5, #db2777);
+  border-radius: 999px;
+}
