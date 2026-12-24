@@ -50,9 +50,11 @@ function App() {
       context.drawImage(img, 0, 0)
       const data = canvas.toDataURL('image/jpeg', 0.92)
 
-      // Make the page the same size as the image
-      const width = img.width * 0.75 // pixels to PDF points
-      const height = img.height * 0.75
+            // Give every page the same longest side, keeping the image's shape
+      const longSide = 842 // the long side of an A4 page, in points
+      const scale = longSide / Math.max(img.width, img.height)
+      const width = img.width * scale
+      const height = img.height * scale
       const orientation = width > height ? 'landscape' : 'portrait'
 
       if (i === 0) {
@@ -70,7 +72,7 @@ function App() {
     return (
     <div className="container">
             <h1>Image to PDF Converter</h1>
-      <p className="subtitle">Turn your photos into one PDF. Your files stay on your device.</p>
+      <p className="subtitle">Turn your photos into one PDF.</p>
 
       <label className="upload">
         📁 Click here to choose JPG or PNG images

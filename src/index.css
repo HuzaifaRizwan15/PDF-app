@@ -75,7 +75,8 @@ h1 {
   display: block;
   width: 150px;
   height: 150px;
-  object-fit: cover;
+    object-fit: contain;
+  background: #f5f3ff;
   border-radius: 8px;
   margin-bottom: 10px;
 }
