@@ -140,3 +140,39 @@ button:disabled {
   border: 1px solid #c4b5fd;
   border-radius: 8px;
 }
+
+.card img { cursor: zoom-in; }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  background: rgba(15, 10, 40, 0.95);
+  color: white;
+}
+
+.modal-scroll { overflow: auto; max-height: 80vh; max-width: 100%; }
+.modal-scroll img { max-width: 100%; }
+
+.crop-area {
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.crop-area img { display: block; max-width: 90vw; max-height: 65vh; }
+
+.crop-box {
+  position: absolute;
+  border: 2px solid white;
+  box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}

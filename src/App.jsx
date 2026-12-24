@@ -10,77 +10,186 @@ function loadImage(url) {
   })
 }
 
-// Makes text clearer: compares each pixel with the area around it,
-// which whitens the paper (even with shadows) and darkens the text
+// Makes text clearer: finds the paper brightness in each area and evens it out.
+// Large dark areas stay dark.
 function enhance(context, w, h, mode) {
   const imageData = context.getImageData(0, 0, w, h)
   const p = imageData.data
-  const gray = new Float32Array(w * h)
-  const sums = new Float64Array((w + 1) * (h + 1)) // running totals
+  const size = Math.max(8, Math.round(Math.max(w, h) / 48))
+  const cols = Math.ceil(w / size)
+  const rows = Math.ceil(h / size)
+  const brightest = new Float32Array(cols * rows)
+  const light = (i) => 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]
 
   for (let y = 0; y < h; y++) {
-    let row = 0
     for (let x = 0; x < w; x++) {
-      const i = y * w + x
-      gray[i] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2]
-      row += gray[i]
-      sums[(y + 1) * (w + 1) + x + 1] = sums[y * (w + 1) + x + 1] + row
+      const b = Math.floor(y / size) * cols + Math.floor(x / size)
+      brightest[b] = Math.max(brightest[b], light((y * w + x) * 4))
     }
   }
 
-  const radius = Math.max(8, Math.round(Math.max(w, h) / 32))
+  // Anything much darker than normal paper is treated as a dark area, not a shadow
+  const sorted = Array.from(brightest).sort((a, b) => a - b)
+  const floor = Math.max(1, sorted[Math.floor(sorted.length * 0.9)] * 0.55)
+
+  // Smooth the paper brightness so there are no visible squares
+  const paper = brightest.map((_, b) => {
+    const bx = b % cols
+    const by = Math.floor(b / cols)
+    let total = 0
+    let count = 0
+    for (let y = Math.max(0, by - 1); y <= Math.min(rows - 1, by + 1); y++) {
+      for (let x = Math.max(0, bx - 1); x <= Math.min(cols - 1, bx + 1); x++) {
+        total += brightest[y * cols + x]
+        count++
+      }
+    }
+    return Math.max(floor, total / count)
+  })
 
   for (let y = 0; y < h; y++) {
-    const top = Math.max(0, y - radius)
-    const bottom = Math.min(h, y + radius + 1)
+    const gy = Math.min(rows - 1, Math.max(0, y / size - 0.5))
+    const y0 = Math.floor(gy)
+    const y1 = Math.min(rows - 1, y0 + 1)
     for (let x = 0; x < w; x++) {
-      const left = Math.max(0, x - radius)
-      const right = Math.min(w, x + radius + 1)
-      const total =
-        sums[bottom * (w + 1) + right] - sums[top * (w + 1) + right] -
-        sums[bottom * (w + 1) + left] + sums[top * (w + 1) + left]
-      const average = total / ((bottom - top) * (right - left))
+      const gx = Math.min(cols - 1, Math.max(0, x / size - 0.5))
+      const x0 = Math.floor(gx)
+      const x1 = Math.min(cols - 1, x0 + 1)
+      const top = paper[y0 * cols + x0] * (1 - gx + x0) + paper[y0 * cols + x1] * (gx - x0)
+      const bottom = paper[y1 * cols + x0] * (1 - gx + x0) + paper[y1 * cols + x1] * (gx - x0)
+      const background = top * (1 - gy + y0) + bottom * (gy - y0)
 
-      const i = y * w + x
-      const ratio = gray[i] / Math.max(average, 1)
-      const value = Math.min(255, Math.max(0, ((ratio - 0.6) / 0.35) * 255))
-
+      const i = (y * w + x) * 4
       if (mode === 'bw') {
-        p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = value
+        const value = (light(i) / background - 0.45) * (255 / 0.45)
+        p[i] = p[i + 1] = p[i + 2] = value
       } else {
-        const boost = value / Math.max(gray[i], 1)
-        p[i * 4] *= boost
-        p[i * 4 + 1] *= boost
-        p[i * 4 + 2] *= boost
+        const gain = 235 / background // keeps the paper's colour
+        for (let c = 0; c < 3; c++) p[i + c] = (p[i + c] * gain - 128) * 1.25 + 128
       }
     }
   }
   context.putImageData(imageData, 0, 0)
 }
 
-// Draws an image with its rotation and enhancement (used for previews and PDF)
+// Draws an image with its rotation, crop and enhancement
 async function renderImage(image, mode, maxSide) {
   const img = await loadImage(image.url)
-  const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
-  const w = Math.round(img.width * scale)
-  const h = Math.round(img.height * scale)
   const sideways = image.rotation % 180 !== 0
+  const fullW = sideways ? img.height : img.width
+  const fullH = sideways ? img.width : img.height
+  const crop = image.crop || { x: 0, y: 0, w: 1, h: 1 }
+  const scale = Math.min(1, maxSide / Math.max(fullW * crop.w, fullH * crop.h))
 
   const canvas = document.createElement('canvas')
-  canvas.width = sideways ? h : w
-  canvas.height = sideways ? w : h
+  canvas.width = Math.max(1, Math.round(fullW * crop.w * scale))
+  canvas.height = Math.max(1, Math.round(fullH * crop.h * scale))
   const context = canvas.getContext('2d')
   context.fillStyle = 'white'
   context.fillRect(0, 0, canvas.width, canvas.height)
-  context.translate(canvas.width / 2, canvas.height / 2)
+  context.translate((fullW / 2 - crop.x * fullW) * scale, (fullH / 2 - crop.y * fullH) * scale)
   context.rotate((image.rotation * Math.PI) / 180)
-  context.drawImage(img, -w / 2, -h / 2, w, h)
+  context.drawImage(
+    img,
+    (-img.width * scale) / 2,
+    (-img.height * scale) / 2,
+    img.width * scale,
+    img.height * scale
+  )
 
   if (mode !== 'original') enhance(context, canvas.width, canvas.height, mode)
   return canvas
 }
 
-function Preview({ image }) {
+// Full-size view
+function Viewer({ image, onClose }) {
+  const [src, setSrc] = useState(null)
+
+  useEffect(() => {
+    renderImage(image, image.mode, 2500).then((c) => setSrc(c.toDataURL('image/jpeg', 0.92)))
+  }, [image])
+
+  return (
+    <div className="modal">
+      <div className="modal-buttons">
+        <button onClick={onClose}>Close</button>
+      </div>
+      <div className="modal-scroll">{src ? <img src={src} alt={image.name} /> : 'Loading…'}</div>
+    </div>
+  )
+}
+
+// Drag over the picture to choose the part to keep
+function Cropper({ image, onApply, onClose }) {
+  const [src, setSrc] = useState(null)
+  const [start, setStart] = useState(null)
+  const [box, setBox] = useState(image.crop)
+
+  useEffect(() => {
+    renderImage({ ...image, crop: null }, 'original', 1200).then((c) =>
+      setSrc(c.toDataURL('image/jpeg', 0.9))
+    )
+  }, [image])
+
+  function point(e) {
+    const r = e.currentTarget.getBoundingClientRect()
+    const limit = (n) => Math.min(1, Math.max(0, n))
+    return { x: limit((e.clientX - r.left) / r.width), y: limit((e.clientY - r.top) / r.height) }
+  }
+
+  function move(e) {
+    if (!start) return
+    const end = point(e)
+    setBox({
+      x: Math.min(start.x, end.x),
+      y: Math.min(start.y, end.y),
+      w: Math.abs(end.x - start.x),
+      h: Math.abs(end.y - start.y),
+    })
+  }
+
+  const percent = (n) => `${n * 100}%`
+
+  return (
+    <div className="modal">
+      <p>Drag over the picture to select the part to keep.</p>
+      {src && (
+        <div
+          className="crop-area"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            setStart(point(e))
+            setBox(null)
+          }}
+          onPointerMove={move}
+          onPointerUp={() => setStart(null)}
+        >
+          <img src={src} alt={image.name} draggable="false" />
+          {box && (
+            <div
+              className="crop-box"
+              style={{
+                left: percent(box.x),
+                top: percent(box.y),
+                width: percent(box.w),
+                height: percent(box.h),
+              }}
+            />
+          )}
+        </div>
+      )}
+      <div className="modal-buttons">
+        <button onClick={() => onApply(box && box.w > 0.02 && box.h > 0.02 ? box : null)}>
+          Apply
+        </button>
+        <button onClick={() => onApply(null)}>Remove crop</button>
+        <button onClick={onClose}>Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+function Preview({ image, onClick }) {
   const [src, setSrc] = useState(image.url)
 
   useEffect(() => {
@@ -93,7 +202,7 @@ function Preview({ image }) {
     }
   }, [image])
 
-  return <img src={src} alt={image.name} draggable="false" />
+  return <img src={src} alt={image.name} draggable="false" onClick={onClick} />
 }
 
 // Typed name is used as it is; date and time are added only to the default name
@@ -109,12 +218,24 @@ function makeFileName(typed) {
   return `scan_${stamp}.pdf`
 }
 
+const QUALITY = {
+  small: { side: 1200, jpeg: 0.6 },
+  medium: { side: 1800, jpeg: 0.8 },
+  high: { side: 2500, jpeg: 0.92 },
+}
+
 function App() {
   const [images, setImages] = useState([])
   const [fileName, setFileName] = useState('')
   const [message, setMessage] = useState(null)
   const [busy, setBusy] = useState(false)
   const [dragIndex, setDragIndex] = useState(null)
+  const [quality, setQuality] = useState('medium')
+  const [viewing, setViewing] = useState(null)
+  const [cropping, setCropping] = useState(null)
+  const [readyFile, setReadyFile] = useState(null) // PDF waiting to be shared
+
+  useEffect(() => setReadyFile(null), [images, quality, fileName])
 
   async function addFiles(fileList) {
     const good = []
@@ -158,7 +279,15 @@ function App() {
   function rotateImage(index) {
     setImages(
       images.map((image, i) =>
-        i === index ? { ...image, rotation: (image.rotation + 90) % 360 } : image
+        {
+        if (i !== index) return image
+        const c = image.crop
+        return {
+          ...image,
+          rotation: (image.rotation + 90) % 360,
+          crop: c && { x: 1 - c.y - c.h, y: c.x, w: c.h, h: c.w },
+        }
+      }
       )
     )
   }
@@ -178,7 +307,31 @@ function App() {
     setImages(newImages)
   }
 
-  async function createPdf() {
+  function clearAll() {
+    if (!window.confirm('Remove all images?')) return
+    images.forEach((image) => URL.revokeObjectURL(image.url))
+    setImages([])
+    setMessage(null)
+  }
+
+  function applyCrop(crop) {
+    setImages(images.map((image) => (image.id === cropping.id ? { ...image, crop } : image)))
+    setCropping(null)
+  }
+
+  async function sendFile(file) {
+    try {
+      await navigator.share({ files: [file] })
+      setMessage({ type: 'success', text: 'Shared!' })
+      setReadyFile(null)
+    } catch (error) {
+      if (error.name === 'AbortError') return // user closed the share menu
+      setReadyFile(file) // browser wants one more tap
+      setMessage({ type: 'info', text: 'PDF is ready. Tap "Send now".' })
+    }
+  }
+
+  async function createPdf(share) {
     setBusy(true)
     try {
       let pdf
@@ -187,7 +340,7 @@ function App() {
         setMessage({ type: 'info', text: `Creating PDF… page ${i + 1} of ${images.length}` })
         await new Promise((resolve) => setTimeout(resolve, 50)) // show the message
 
-        const canvas = await renderImage(images[i], images[i].mode, 2500)
+        const canvas = await renderImage(images[i], images[i].mode, QUALITY[quality].side)
         const scale = 842 / Math.max(canvas.width, canvas.height)
         const width = canvas.width * scale
         const height = canvas.height * scale
@@ -198,12 +351,18 @@ function App() {
         } else {
           pdf.addPage([width, height], orientation)
         }
-        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, width, height)
+        pdf.addImage(canvas.toDataURL('image/jpeg', QUALITY[quality].jpeg), 'JPEG', 0, 0, width, height)
       }
 
       const name = makeFileName(fileName)
-      pdf.save(name)
-      setMessage({ type: 'success', text: `Done! Saved as ${name}` })
+      if (share) {
+        const file = new File([pdf.output('blob')], name, { type: 'application/pdf' })
+        if (navigator.canShare({ files: [file] })) await sendFile(file)
+        else setMessage({ type: 'error', text: 'Sharing is not supported here. Use Download.' })
+      } else {
+        pdf.save(name)
+        setMessage({ type: 'success', text: `Done! Saved as ${name}` })
+      }
     } catch (error) {
       console.error(error)
       setMessage({ type: 'error', text: 'Could not create the PDF. Try fewer or smaller images.' })
@@ -214,7 +373,7 @@ function App() {
   return (
     <div className="container" onDragOver={(e) => e.preventDefault()} onDrop={handleDrop}>
       <h1>Image to PDF Converter</h1>
-      <p className="subtitle">Turn your photos into one PDF.</p>
+      <p className="subtitle">Turn your photos into one PDF. Your files stay on your device.</p>
 
       <label className="upload">
         📁 Click to add images, or drag and drop them here
@@ -242,7 +401,7 @@ function App() {
             onDragEnd={() => setDragIndex(null)}
             onDrop={() => dragIndex !== null && moveImage(dragIndex, index)}
           >
-            <Preview image={image} />
+            <Preview image={image} onClick={() => setViewing(image)} />
             <select
               value={image.mode}
               onChange={(e) => setMode(index, e.target.value)}
@@ -264,6 +423,9 @@ function App() {
             <button onClick={() => rotateImage(index)} disabled={busy}>
               ⟳
             </button>
+            <button onClick={() => setCropping(image)} disabled={busy}>
+              Crop
+            </button>
             <button onClick={() => removeImage(index)} disabled={busy}>
               ✕
             </button>
@@ -282,6 +444,11 @@ function App() {
           <option value="color">Enhance (colour)</option>
           <option value="bw">Enhance (black and white)</option>
         </select>
+        <select value={quality} onChange={(e) => setQuality(e.target.value)} disabled={busy}>
+          <option value="small">Small file</option>
+          <option value="medium">Medium quality</option>
+          <option value="high">High quality</option>
+        </select>
         <input
           type="text"
           placeholder="File name (optional)"
@@ -290,9 +457,29 @@ function App() {
         />
       </div>
 
-      <button className="download" onClick={createPdf} disabled={busy || images.length === 0}>
+      <button
+        className="download"
+        onClick={() => createPdf(false)}
+        disabled={busy || images.length === 0}
+      >
         {busy ? 'Creating PDF…' : 'Download PDF'}
       </button>
+      {navigator.canShare && (
+        <button
+          onClick={() => (readyFile ? sendFile(readyFile) : createPdf(true))}
+          disabled={busy || images.length === 0}
+        >
+          {readyFile ? 'Send now' : 'Share PDF'}
+        </button>
+      )}
+      <button onClick={clearAll} disabled={busy || images.length === 0}>
+        Clear all
+      </button>
+
+      {viewing && <Viewer image={viewing} onClose={() => setViewing(null)} />}
+      {cropping && (
+        <Cropper image={cropping} onApply={applyCrop} onClose={() => setCropping(null)} />
+      )}
     </div>
   )
 }
