@@ -72,6 +72,12 @@ function enhance(context, w, h, mode) {
   context.putImageData(imageData, 0, 0)
 }
 
+const MODES = [
+  ['original', 'Original'],
+  ['color', 'Colour'],
+  ['bw', 'B&W'],
+]
+
 // Draws an image with its rotation, crop and enhancement
 async function renderImage(image, mode, maxSide) {
   const img = await loadImage(image.url)
@@ -101,20 +107,41 @@ async function renderImage(image, mode, maxSide) {
   return canvas
 }
 
-// Full-size view
-function Viewer({ image, onClose }) {
+// Full-size view with editing tools
+function Viewer({ image, onRotate, onCrop, onMode, onClose }) {
   const [src, setSrc] = useState(null)
 
   useEffect(() => {
-    renderImage(image, image.mode, 2500).then((c) => setSrc(c.toDataURL('image/jpeg', 0.92)))
+    let cancelled = false
+    renderImage(image, image.mode, 2000).then((c) => {
+      if (!cancelled) setSrc(c.toDataURL('image/jpeg', 0.92))
+    })
+    return () => {
+      cancelled = true
+    }
   }, [image])
 
   return (
-    <div className="modal">
-      <div className="modal-buttons">
-        <button onClick={onClose}>Close</button>
-      </div>
+    <div className="modal viewer">
+      <button className="close" onClick={onClose}>Done</button>
       <div className="modal-scroll">{src ? <img src={src} alt={image.name} /> : 'Loading…'}</div>
+      <div className="toolbar">
+        <div className="pills">
+          {MODES.map(([value, label]) => (
+            <button
+              key={value}
+              className={image.mode === value ? 'active' : ''}
+              onClick={() => onMode(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="tools">
+          <button onClick={onRotate}>⟳ Rotate</button>
+          <button onClick={onCrop}>✂ Crop</button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -230,8 +257,8 @@ function App() {
   const [message, setMessage] = useState(null)
   const [busy, setBusy] = useState(false)
   const [dragIndex, setDragIndex] = useState(null)
-  const [quality, setQuality] = useState('medium')
-  const [viewing, setViewing] = useState(null)
+  const [quality, setQuality] = useState('high')
+  const [viewingId, setViewingId] = useState(null)
   const [cropping, setCropping] = useState(null)
   const [readyFile, setReadyFile] = useState(null) // PDF waiting to be shared
 
@@ -331,6 +358,8 @@ function App() {
     }
   }
 
+  const viewIndex = images.findIndex((image) => image.id === viewingId)
+
   async function createPdf(share) {
     setBusy(true)
     try {
@@ -346,12 +375,15 @@ function App() {
         const height = canvas.height * scale
         const orientation = width > height ? 'landscape' : 'portrait'
 
+                const margin = 24 // white border in points; increase for a bigger gap
+        const page = [width + margin * 2, height + margin * 2]
+
         if (i === 0) {
-          pdf = new jsPDF({ orientation, unit: 'pt', format: [width, height] })
+          pdf = new jsPDF({ orientation, unit: 'pt', format: page })
         } else {
-          pdf.addPage([width, height], orientation)
+          pdf.addPage(page, orientation)
         }
-        pdf.addImage(canvas.toDataURL('image/jpeg', QUALITY[quality].jpeg), 'JPEG', 0, 0, width, height)
+        pdf.addImage(canvas.toDataURL('image/jpeg', QUALITY[quality].jpeg), 'JPEG', margin, margin, width, height)
       }
 
       const name = makeFileName(fileName)
@@ -365,7 +397,7 @@ function App() {
       }
     } catch (error) {
       console.error(error)
-      setMessage({ type: 'error', text: 'Could not create the PDF. Try fewer or smaller images.' })
+      setMessage({ type: 'error', text: `Could not create the PDF: ${error.message || error.type || error}` })
     }
     setBusy(false)
   }
@@ -401,16 +433,7 @@ function App() {
             onDragEnd={() => setDragIndex(null)}
             onDrop={() => dragIndex !== null && moveImage(dragIndex, index)}
           >
-            <Preview image={image} onClick={() => setViewing(image)} />
-            <select
-              value={image.mode}
-              onChange={(e) => setMode(index, e.target.value)}
-              disabled={busy}
-            >
-              <option value="original">Original</option>
-              <option value="color">Enhance (colour)</option>
-              <option value="bw">Enhance (B&W)</option>
-            </select>
+            <Preview image={image} onClick={() => setViewingId(image.id)} />
             <button onClick={() => moveImage(index, index - 1)} disabled={busy || index === 0}>
               ←
             </button>
@@ -420,12 +443,6 @@ function App() {
             >
               →
             </button>
-            <button onClick={() => rotateImage(index)} disabled={busy}>
-              ⟳
-            </button>
-            <button onClick={() => setCropping(image)} disabled={busy}>
-              Crop
-            </button>
             <button onClick={() => removeImage(index)} disabled={busy}>
               ✕
             </button>
@@ -433,50 +450,85 @@ function App() {
         ))}
       </div>
 
-      <div className="controls">
-        <select
-          value=""
-          onChange={(e) => setAllModes(e.target.value)}
+      {images.length > 0 && (
+        <div className="settings">
+          <div className="setting">
+            <span>Enhance all pages</span>
+            <div className="pills">
+              {MODES.map(([value, label]) => (
+                <button
+                  key={value}
+                  className={images.every((i) => i.mode === value) ? 'active' : ''}
+                  onClick={() => setAllModes(value)}
+                  disabled={busy}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="setting">
+            <span>Quality</span>
+            <div className="pills">
+              {Object.keys(QUALITY).map((key) => (
+                <button
+                  key={key}
+                  className={quality === key ? 'active' : ''}
+                  onClick={() => setQuality(key)}
+                  disabled={busy}
+                >
+                  {key[0].toUpperCase() + key.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="setting">
+            <span>File name</span>
+            <div className="filename">
+              <input
+                type="text"
+                placeholder="Optional"
+                value={fileName}
+                onChange={(e) => setFileName(e.target.value)}
+              />
+              <em>.pdf</em>
+            </div>
+          </label>
+        </div>
+      )}
+
+      <div className="actions">
+        <button
+          className="download"
+          onClick={() => createPdf(false)}
           disabled={busy || images.length === 0}
         >
-          <option value="" disabled>Apply to all images…</option>
-          <option value="original">Original</option>
-          <option value="color">Enhance (colour)</option>
-          <option value="bw">Enhance (black and white)</option>
-        </select>
-        <select value={quality} onChange={(e) => setQuality(e.target.value)} disabled={busy}>
-          <option value="small">Small file</option>
-          <option value="medium">Medium quality</option>
-          <option value="high">High quality</option>
-        </select>
-        <input
-          type="text"
-          placeholder="File name (optional)"
-          value={fileName}
-          onChange={(e) => setFileName(e.target.value)}
-        />
+          {busy ? 'Creating PDF…' : 'Download PDF'}
+        </button>
+        {navigator.canShare && (
+          <button
+            onClick={() => (readyFile ? sendFile(readyFile) : createPdf(true))}
+            disabled={busy || images.length === 0}
+          >
+            {readyFile ? 'Send now' : 'Share PDF'}
+          </button>
+        )}
+        <button className="clear" onClick={clearAll} disabled={busy || images.length === 0}>
+          Clear all
+        </button>
       </div>
 
-      <button
-        className="download"
-        onClick={() => createPdf(false)}
-        disabled={busy || images.length === 0}
-      >
-        {busy ? 'Creating PDF…' : 'Download PDF'}
-      </button>
-      {navigator.canShare && (
-        <button
-          onClick={() => (readyFile ? sendFile(readyFile) : createPdf(true))}
-          disabled={busy || images.length === 0}
-        >
-          {readyFile ? 'Send now' : 'Share PDF'}
-        </button>
+      {viewIndex >= 0 && (
+        <Viewer
+          image={images[viewIndex]}
+          onRotate={() => rotateImage(viewIndex)}
+          onCrop={() => setCropping(images[viewIndex])}
+          onMode={(mode) => setMode(viewIndex, mode)}
+          onClose={() => setViewingId(null)}
+        />
       )}
-      <button onClick={clearAll} disabled={busy || images.length === 0}>
-        Clear all
-      </button>
-
-      {viewing && <Viewer image={viewing} onClose={() => setViewing(null)} />}
       {cropping && (
         <Cropper image={cropping} onApply={applyCrop} onClose={() => setCropping(null)} />
       )}
